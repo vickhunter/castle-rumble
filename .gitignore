@@ -1,0 +1,12 @@
+.godot/
+.import/
+export.cfg
+export_presets.cfg.user
+*.tmp
+*.translation
+bin/
+build/
+dist/
+android/
+ios/
+.DS_Store
