@@ -81,8 +81,8 @@ export class RumbleRoom extends DurableObject {
   }
 
   broadcast(payload, except) {
-    for (const ws of this.ctx.getWebSockets()) {
-      if (ws !== except) send(ws, payload);
+    for (const entry of this.playerSockets()) {
+      if (entry.ws !== except) send(entry.ws, payload);
     }
   }
 
