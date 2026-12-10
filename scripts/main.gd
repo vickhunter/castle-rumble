@@ -264,6 +264,22 @@ func create_ui() -> void:
 	jump_button.button_down.connect(func() -> void: player.queue_jump())
 	layer.add_child(jump_button)
 
+	var dive_touch := TouchScreenButton.new()
+	var dive_shape := RectangleShape2D.new()
+	dive_shape.size = Vector2(68, 68)
+	dive_touch.shape = dive_shape
+	dive_touch.position = Vector2(254, 769)
+	dive_touch.pressed.connect(func() -> void: player.queue_dive())
+	layer.add_child(dive_touch)
+
+	var jump_touch := TouchScreenButton.new()
+	var jump_shape := RectangleShape2D.new()
+	jump_shape.size = Vector2(78, 78)
+	jump_touch.shape = jump_shape
+	jump_touch.position = Vector2(337, 745)
+	jump_touch.pressed.connect(func() -> void: player.queue_jump())
+	layer.add_child(jump_touch)
+
 	result_panel = PanelContainer.new()
 	result_panel.visible = false
 	result_panel.position = Vector2(36, 250)
