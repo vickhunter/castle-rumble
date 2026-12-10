@@ -41,10 +41,18 @@ function safeStaticPath(urlPath) {
   return resolved.startsWith(ROOT) ? resolved : null;
 }
 
-function staticHeaders(extension) {
+function staticHeaders(extension, filePath) {
+  let etag = '';
+  try {
+    const stat = fs.statSync(filePath);
+    etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+  } catch (_) {
+    // Missing files fall through to the caller's 404 path.
+  }
   return {
     'Content-Type': mimeTypes[extension] || 'application/octet-stream',
     'Cache-Control': extension === '.html' ? 'no-store' : 'no-cache',
+    ETag: etag,
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Embedder-Policy': 'require-corp',
     'Cross-Origin-Resource-Policy': 'same-origin'
@@ -62,7 +70,7 @@ function sendStatic(req, res) {
     if (error) {
       const fallback = path.join(ROOT, 'index.html');
       if ((req.url || '').indexOf('.') === -1 && fs.existsSync(fallback)) {
-        res.writeHead(200, staticHeaders(path.extname(fallback)));
+        res.writeHead(200, staticHeaders(path.extname(fallback), fallback));
         fs.createReadStream(fallback).pipe(res);
         return;
       }
@@ -70,7 +78,13 @@ function sendStatic(req, res) {
       res.end('Not found');
       return;
     }
-    res.writeHead(200, staticHeaders(path.extname(filePath)));
+    const headers = staticHeaders(path.extname(filePath), filePath);
+    if (headers.ETag && req.headers['if-none-match'] === headers.ETag) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+    res.writeHead(200, headers);
     res.end(contents);
   });
 }
