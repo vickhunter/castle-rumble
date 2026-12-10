@@ -368,12 +368,13 @@ func _on_play_pressed() -> void:
 	network.open(default_server_url(), name_input.text, room_input.text)
 
 func _on_network_connection_changed(connected: bool, message: String) -> void:
-	if network_overlay == null or network_overlay.visible == false:
+	if network_overlay == null:
 		return
 	if connected:
 		network_status.text = "Joining room…"
 	else:
-		network_status.text = message
+		network_overlay.visible = true
+		network_status.text = message + " Tap Play with Friends to retry."
 		play_button.disabled = false
 
 func color_from_array(value, fallback: Color) -> Color:

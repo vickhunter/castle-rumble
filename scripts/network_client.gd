@@ -15,6 +15,7 @@ var player_name := "Rumbler"
 var connected := false
 var last_error := ""
 var welcome_data := {}
+var connection_attempted := false
 
 func open(url: String, next_name: String, next_room: String) -> void:
 	close()
@@ -29,6 +30,8 @@ func open(url: String, next_name: String, next_room: String) -> void:
 	if error != OK:
 		last_error = "Could not start websocket connection"
 		connection_changed.emit(false, last_error)
+	else:
+		connection_attempted = true
 
 func close() -> void:
 	connected = false
@@ -63,7 +66,11 @@ func _process(_delta: float) -> void:
 	if state == WebSocketPeer.STATE_CLOSED:
 		if connected:
 			connected = false
+			connection_attempted = false
 			connection_changed.emit(false, "Disconnected")
+		elif connection_attempted:
+			connection_attempted = false
+			connection_changed.emit(false, "Could not connect")
 		return
 	if state != WebSocketPeer.STATE_OPEN:
 		return
