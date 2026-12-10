@@ -11,6 +11,7 @@ const COUNTDOWN_MS = 3000;
 const RESULTS_MS = 15000;
 const RESULTS_RESET_MS = 8000;
 const MIN_RACE_MS = 8000;
+const MAX_RACE_MS = 180000;
 
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -196,6 +197,7 @@ function enterRace(room) {
   room.state.placements = [];
   resetRaceProgress(room);
   broadcastAll(room, { type: 'race_started', ...roomPayload(room), players: playersPayload(room) });
+  room.state.timers.push(setTimeout(() => enterResults(room), MAX_RACE_MS));
 }
 
 function enterResults(room) {

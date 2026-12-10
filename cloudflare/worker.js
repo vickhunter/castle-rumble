@@ -6,6 +6,7 @@ const RESULTS_MS = 15000;
 const RESULTS_RESET_MS = 8000;
 const PLAYER_TIMEOUT_MS = 300000;
 const MIN_RACE_MS = 8000;
+const MAX_RACE_MS = 180000;
 const COLORS = [
   [1.0, 0.36, 0.45],
   [0.36, 0.85, 0.54],
@@ -423,11 +424,18 @@ export class RumbleRoom extends DurableObject {
       }
     }
 
-    if (state.phase === "racing" && state.firstFinishAt) {
-      if (this.allPlayersFinished() || now - state.firstFinishAt >= RESULTS_MS) {
+    if (state.phase === "racing") {
+      const raceExpiresAt = (state.roundStartAt || now) + MAX_RACE_MS;
+      if (now >= raceExpiresAt) {
         this.enterResults();
+      } else if (state.firstFinishAt) {
+        if (this.allPlayersFinished() || now - state.firstFinishAt >= RESULTS_MS) {
+          this.enterResults();
+        } else {
+          nextAlarm = Math.min(nextAlarm, state.firstFinishAt + RESULTS_MS);
+        }
       } else {
-        nextAlarm = Math.min(nextAlarm, state.firstFinishAt + RESULTS_MS);
+        nextAlarm = Math.min(nextAlarm, raceExpiresAt);
       }
     }
 
