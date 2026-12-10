@@ -245,7 +245,7 @@ function assetHeaders(pathname, gzip) {
   const extension = extensionFor(pathname);
   const headers = new Headers({
     "Content-Type": MIME_TYPES[extension] || "application/octet-stream",
-    "Cache-Control": extension === ".html" ? "no-store" : "public, max-age=300",
+    "Cache-Control": "no-store",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Embedder-Policy": "require-corp",
     "Cross-Origin-Resource-Policy": "same-origin",
