@@ -12,3 +12,5 @@ ios/
 .DS_Store
 
 server/node_modules/
+
+web-build/*.import

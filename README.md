@@ -1,6 +1,6 @@
 # castle-rumble
 
-Open-source mobile multiplayer obstacle-course party game prototype built with Godot and Nakama.
+Open-source mobile multiplayer obstacle-course party game prototype built with Godot.
 
 ## Current state
 
@@ -35,9 +35,15 @@ timeout 20 godot --headless --path . --script res://tests/smoke.gd
 
 CI runs the same smoke test with Godot 4.4.1.
 
+## Hosted web alpha
+
+The current public alpha is deployed at `https://castle-rumble.dailystarapp.workers.dev/`. Open the link in a browser, enter a name, keep the same room code as your friends, and press **Play with friends**. The default room is `castle`.
+
+The production alpha uses a Cloudflare Worker: static exported game files are served from R2, and room realtime state is coordinated by a Durable Object at `/ws`.
+
 ## Web alpha server
 
-The `server/` Node service serves the exported Godot web build in `web-build/` and relays room state at `/ws`:
+The `server/` Node service is the local/Docker fallback for serving the exported Godot web build in `web-build/` and relaying room state at `/ws`:
 
 ```bash
 cd server
@@ -45,4 +51,4 @@ npm ci
 PORT=8080 npm start
 ```
 
-Open `http://localhost:8080`, enter a name, keep the same room code as your friends, and press **Play with friends**. The default room is `castle`.
+Open `http://localhost:8080`, enter a name, keep the same room code as your friends, and press **Play with friends**.

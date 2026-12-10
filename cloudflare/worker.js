@@ -16,6 +16,23 @@ const COLORS = [
   [0.9, 0.82, 0.42]
 ];
 
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".pck": "application/octet-stream",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".json": "application/json; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2"
+};
+
 function cleanText(value, fallback, maxLength) {
   const text = String(value || "").replace(/[^\p{L}\p{N}_ .-]/gu, "").trim().slice(0, maxLength);
   return text || fallback;
@@ -100,7 +117,8 @@ export class RumbleRoom extends DurableObject {
         finished: false,
         finishTime: null,
         pos: null,
-        lastStateAt: 0
+        joinedAt: Date.now(),
+        lastStateAt: Date.now()
       };
       ws.serializeAttachment(meta);
       send(ws, {
@@ -111,6 +129,9 @@ export class RumbleRoom extends DurableObject {
         players: players.map((entry) => publicPlayer(entry.meta))
       });
       this.broadcast({ type: "player_joined", player: publicPlayer(meta) }, ws);
+      if ((await this.ctx.storage.getAlarm()) === null) {
+        await this.ctx.storage.setAlarm(Date.now() + 10000);
+      }
       return;
     }
 
@@ -157,6 +178,24 @@ export class RumbleRoom extends DurableObject {
     }
   }
 
+
+  async alarm() {
+    const now = Date.now();
+    for (const ws of this.ctx.getWebSockets()) {
+      const meta = ws.deserializeAttachment() || {};
+      if (!meta.joined || !meta.id) continue;
+      const lastSeen = meta.lastStateAt || meta.joinedAt || 0;
+      if (now - lastSeen <= 15000) continue;
+      this.broadcast({ type: "player_left", id: meta.id }, ws);
+      try {
+        ws.close(1000, "Player timed out");
+      } catch (_) {
+        // Already closed.
+      }
+    }
+    await this.ctx.storage.setAlarm(now + 10000);
+  }
+
   async webSocketClose(ws, code, reason, wasClean) {
     const meta = ws.deserializeAttachment() || {};
     if (meta.joined && meta.id) {
@@ -181,6 +220,67 @@ export class RumbleRoom extends DurableObject {
   }
 }
 
+
+function extensionFor(pathname) {
+  const index = pathname.lastIndexOf(".");
+  return index >= 0 ? pathname.slice(index) : "";
+}
+
+function assetHeaders(pathname, gzip) {
+  const extension = extensionFor(pathname);
+  const headers = new Headers({
+    "Content-Type": MIME_TYPES[extension] || "application/octet-stream",
+    "Cache-Control": extension === ".html" ? "no-store" : "public, max-age=300",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Vary": "Accept-Encoding"
+  });
+  if (gzip) headers.set("Content-Encoding", "gzip");
+  return headers;
+}
+
+
+async function getAssetObject(env, key) {
+  const direct = await env.ASSETS.get(key);
+  if (direct !== null) return direct;
+  const manifest = await env.ASSETS.get(`${key}.chunks`);
+  if (manifest === null) return null;
+  const count = Number(await manifest.text());
+  if (!Number.isInteger(count) || count < 1 || count > 64) return null;
+  let index = 0;
+  const body = new ReadableStream({
+    async pull(controller) {
+      if (index >= count) {
+        controller.close();
+        return;
+      }
+      const part = await env.ASSETS.get(`${key}.part${index}`);
+      if (part === null) {
+        controller.error(new Error("Missing asset chunk"));
+        return;
+      }
+      controller.enqueue(new Uint8Array(await part.arrayBuffer()));
+      index += 1;
+    }
+  });
+  return { body };
+}
+
+async function serveAsset(request, env) {
+  const url = new URL(request.url);
+  let pathname = url.pathname === "/" ? "/index.html" : url.pathname;
+  if (pathname.includes("..")) return new Response("Bad path", { status: 400 });
+
+  const object = await getAssetObject(env, `web${pathname}`);
+  if (object === null && !pathname.includes(".")) {
+    pathname = "/index.html";
+    object = await env.ASSETS.get("web/index.html");
+  }
+  if (object === null) return new Response("Not found", { status: 404 });
+  return new Response(object.body, { headers: assetHeaders(pathname, false) });
+}
+
 function gameUrl() {
   return "https://vickhunter.github.io/castle-rumble/";
 }
@@ -199,6 +299,6 @@ export default {
       const stub = env.ROOMS.getByName(room);
       return stub.fetch(request);
     }
-    return Response.redirect(gameUrl(), 302);
+    return serveAsset(request, env);
   }
 };

@@ -3,6 +3,12 @@
   "main": "cloudflare/worker.js",
   "compatibility_date": "2026-12-10",
   "workers_dev": true,
+  "r2_buckets": [
+    {
+      "binding": "ASSETS",
+      "bucket_name": "castle-rumble-web"
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {

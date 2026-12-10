@@ -402,6 +402,7 @@ func spawn_remote_player(player_data: Dictionary) -> void:
 	remote_players[remote_id] = remote
 
 func _on_network_welcome(data: Dictionary) -> void:
+	network_overlay.visible = false
 	player.set_body_color(color_from_array(data.get("color", []), player.body_color))
 	player.global_position = vector_from_array(data.get("spawn", []), player.global_position)
 	player.set_display_name(name_input.text)
@@ -413,7 +414,6 @@ func _on_network_welcome(data: Dictionary) -> void:
 		for other in others:
 			if typeof(other) == TYPE_DICTIONARY:
 				spawn_remote_player(other)
-	network_overlay.visible = false
 	events_label.text = "Players %d" % (remote_players.size() + 1)
 
 func _on_network_player_joined(player_data: Dictionary) -> void:
@@ -447,6 +447,8 @@ func _on_network_player_finished(data: Dictionary) -> void:
 	add_finish_line("%s finished %s" % [str(data.get("name", "A rumbler")), str(data.get("time", ""))])
 
 func _process(_delta: float) -> void:
+	if network and network.player_id != "" and network_overlay and network_overlay.visible:
+		_on_network_welcome(network.welcome_data)
 	if player and joystick:
 		player.external_vector = joystick.output
 	if player and camera:

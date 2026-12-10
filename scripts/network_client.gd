@@ -14,6 +14,7 @@ var room := "castle"
 var player_name := "Rumbler"
 var connected := false
 var last_error := ""
+var welcome_data := {}
 
 func open(url: String, next_name: String, next_room: String) -> void:
 	close()
@@ -83,6 +84,7 @@ func handle_message(message: Dictionary) -> void:
 	match str(message.get("type", "")):
 		"welcome":
 			player_id = str(message.get("id", ""))
+			welcome_data = message
 			welcome_received.emit(message)
 		"player_joined":
 			var joined = message.get("player", {})
