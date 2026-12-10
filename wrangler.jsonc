@@ -1,0 +1,26 @@
+{
+  "name": "castle-rumble",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-10",
+  "workers_dev": true,
+  "r2_buckets": [
+    {
+      "binding": "ASSETS",
+      "bucket_name": "castle-rumble-web"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOMS",
+        "class_name": "RumbleRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["RumbleRoom"]
+    }
+  ]
+}

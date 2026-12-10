@@ -1,0 +1,25 @@
+name: Godot smoke
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Godot
+        run: |
+          curl -L --retry 2 -o /tmp/godot.zip https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.4.1-stable_linux.x86_64
+      - name: Import project
+        run: /tmp/godot/Godot_v4.4.1-stable_linux.x86_64 --headless --path . --quit
+      - name: Run gameplay smoke test
+        run: timeout 20 /tmp/godot/Godot_v4.4.1-stable_linux.x86_64 --headless --path . --script res://tests/smoke.gd
+      - name: Check multiplayer server
+        run: |
+          cd server
+          npm ci
+          npm run check
