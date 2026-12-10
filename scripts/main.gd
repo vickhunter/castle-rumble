@@ -312,8 +312,8 @@ func create_network_ui() -> void:
 	layer.add_child(network_overlay)
 
 	var panel := PanelContainer.new()
-	panel.position = Vector2(28, 230)
-	panel.size = Vector2(334, 286)
+	panel.position = Vector2(28, 214)
+	panel.size = Vector2(334, 344)
 	network_overlay.add_child(panel)
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 22)
@@ -348,6 +348,11 @@ func create_network_ui() -> void:
 	play_button.custom_minimum_size = Vector2(0, 48)
 	play_button.button_down.connect(_on_play_pressed)
 	box.add_child(play_button)
+	var practice_button := Button.new()
+	practice_button.text = "PRACTICE OFFLINE"
+	practice_button.custom_minimum_size = Vector2(0, 42)
+	practice_button.button_down.connect(_on_practice_pressed)
+	box.add_child(practice_button)
 	network_status = Label.new()
 	network_status.text = "Web alpha: player collision and moderation are not in yet."
 	network_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -366,6 +371,10 @@ func _on_play_pressed() -> void:
 	play_button.disabled = true
 	network_status.text = "Connecting…"
 	network.open(default_server_url(), name_input.text, room_input.text)
+
+func _on_practice_pressed() -> void:
+	start_msec = Time.get_ticks_msec()
+	network_overlay.visible = false
 
 func _on_network_connection_changed(connected: bool, message: String) -> void:
 	if network_overlay == null:
@@ -404,6 +413,7 @@ func spawn_remote_player(player_data: Dictionary) -> void:
 
 func _on_network_welcome(data: Dictionary) -> void:
 	network_overlay.visible = false
+	start_msec = Time.get_ticks_msec()
 	player.set_body_color(color_from_array(data.get("color", []), player.body_color))
 	player.global_position = vector_from_array(data.get("spawn", []), player.global_position)
 	player.set_display_name(name_input.text)
