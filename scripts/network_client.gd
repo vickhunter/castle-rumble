@@ -15,7 +15,6 @@ var player_name := "Rumbler"
 var connected := false
 var last_error := ""
 var welcome_data := {}
-var welcome_pending := false
 var connection_attempted := false
 
 func open(url: String, next_name: String, next_room: String) -> void:
@@ -37,7 +36,6 @@ func open(url: String, next_name: String, next_room: String) -> void:
 func close() -> void:
 	connected = false
 	player_id = ""
-	welcome_pending = false
 	if peer.get_ready_state() != WebSocketPeer.STATE_CLOSED:
 		peer.close()
 
@@ -69,7 +67,6 @@ func _process(_delta: float) -> void:
 		if connected:
 			connected = false
 			player_id = ""
-			welcome_pending = false
 			connection_attempted = false
 			connection_changed.emit(false, "Disconnected")
 		elif connection_attempted:
@@ -96,7 +93,6 @@ func handle_message(message: Dictionary) -> void:
 		"welcome":
 			player_id = str(message.get("id", ""))
 			welcome_data = message
-			welcome_pending = true
 			welcome_received.emit(message)
 		"player_joined":
 			var joined = message.get("player", {})

@@ -475,9 +475,6 @@ func _on_network_player_finished(data: Dictionary) -> void:
 	add_finish_line("%s finished %s" % [str(data.get("name", "A rumbler")), str(data.get("time", ""))])
 
 func _process(_delta: float) -> void:
-	if network and network.welcome_pending and network_overlay and network_overlay.visible:
-		network.welcome_pending = false
-		_on_network_welcome(network.welcome_data)
 	if player and joystick:
 		player.external_vector = joystick.output
 	if player and camera:
