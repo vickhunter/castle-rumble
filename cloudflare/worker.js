@@ -181,11 +181,15 @@ export class RumbleRoom extends DurableObject {
 
   async alarm() {
     const now = Date.now();
+    let hasActivePlayer = false;
     for (const ws of this.ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment() || {};
       if (!meta.joined || !meta.id) continue;
       const lastSeen = meta.lastStateAt || meta.joinedAt || 0;
-      if (now - lastSeen <= 15000) continue;
+      if (now - lastSeen <= 15000) {
+        hasActivePlayer = true;
+        continue;
+      }
       this.broadcast({ type: "player_left", id: meta.id }, ws);
       try {
         ws.close(1000, "Player timed out");
@@ -193,7 +197,9 @@ export class RumbleRoom extends DurableObject {
         // Already closed.
       }
     }
-    await this.ctx.storage.setAlarm(now + 10000);
+    if (hasActivePlayer) {
+      await this.ctx.storage.setAlarm(now + 10000);
+    }
   }
 
   async webSocketClose(ws, code, reason, wasClean) {
