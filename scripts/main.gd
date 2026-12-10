@@ -7,6 +7,7 @@ const CollapsingTileScript := preload("res://scripts/collapsing_tile.gd")
 const BouncePadScript := preload("res://scripts/bounce_pad.gd")
 const CheckpointScript := preload("res://scripts/checkpoint.gd")
 const JoystickScript := preload("res://scripts/virtual_joystick.gd")
+const NetworkScript := preload("res://scripts/network_client.gd")
 
 var player
 var camera: Camera3D
@@ -17,6 +18,17 @@ var result_label: Label
 var start_msec := 0
 var finished := false
 var best_checkpoint := 0
+var network
+var network_overlay: ColorRect
+var network_status: Label
+var name_input: LineEdit
+var room_input: LineEdit
+var play_button: Button
+var events_label: Label
+var remote_players := {}
+var bots: Array = []
+var network_send_clock := 0.0
+var finish_lines: Array[String] = []
 
 func _ready() -> void:
 	start_msec = Time.get_ticks_msec()
@@ -24,6 +36,7 @@ func _ready() -> void:
 	create_course()
 	create_racers()
 	create_ui()
+	create_network_ui()
 
 func material_for(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
@@ -204,6 +217,7 @@ func create_racers() -> void:
 		bot.bot_lane = spec[2]
 		bot.speed = 7.2 + abs(spec[2]) * 3.0
 		add_child(bot)
+		bots.append(bot)
 
 	camera = Camera3D.new()
 	camera.fov = 58
@@ -220,6 +234,13 @@ func create_ui() -> void:
 	hud_label.add_theme_font_size_override("font_size", 18)
 	hud_label.add_theme_color_override("font_color", Color(0.06, 0.08, 0.12))
 	layer.add_child(hud_label)
+
+	events_label = Label.new()
+	events_label.position = Vector2(14, 38)
+	events_label.size = Vector2(360, 70)
+	events_label.add_theme_font_size_override("font_size", 13)
+	events_label.add_theme_color_override("font_color", Color(0.06, 0.08, 0.12))
+	layer.add_child(events_label)
 
 	joystick = JoystickScript.new()
 	joystick.position = Vector2(22, 690)
@@ -269,6 +290,161 @@ func create_ui() -> void:
 	restart.button_down.connect(func() -> void: get_tree().reload_current_scene())
 	box.add_child(restart)
 
+
+func create_network_ui() -> void:
+	network = NetworkScript.new()
+	network.welcome_received.connect(_on_network_welcome)
+	network.player_joined.connect(_on_network_player_joined)
+	network.player_state_received.connect(_on_network_player_state)
+	network.player_left.connect(_on_network_player_left)
+	network.finish_received.connect(_on_network_player_finished)
+	network.connection_changed.connect(_on_network_connection_changed)
+	add_child(network)
+
+	var layer := CanvasLayer.new()
+	layer.layer = 4
+	add_child(layer)
+	network_overlay = ColorRect.new()
+	network_overlay.color = Color(0.04, 0.07, 0.12, 0.72)
+	network_overlay.position = Vector2.ZERO
+	network_overlay.size = Vector2(390, 844)
+	layer.add_child(network_overlay)
+
+	var panel := PanelContainer.new()
+	panel.position = Vector2(28, 230)
+	panel.size = Vector2(334, 286)
+	network_overlay.add_child(panel)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 22)
+	margin.add_theme_constant_override("margin_right", 22)
+	margin.add_theme_constant_override("margin_top", 20)
+	margin.add_theme_constant_override("margin_bottom", 20)
+	panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	margin.add_child(box)
+
+	var title := Label.new()
+	title.text = "CASTLE RUMBLE ALPHA"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 22)
+	box.add_child(title)
+	var help := Label.new()
+	help.text = "Same room code = same race.\nDefault room is fine for friends."
+	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(help)
+	name_input = LineEdit.new()
+	name_input.placeholder_text = "Your name"
+	name_input.text = "Rumbler"
+	box.add_child(name_input)
+	room_input = LineEdit.new()
+	room_input.placeholder_text = "Room code"
+	room_input.text = "castle"
+	box.add_child(room_input)
+	play_button = Button.new()
+	play_button.text = "PLAY WITH FRIENDS"
+	play_button.custom_minimum_size = Vector2(0, 48)
+	play_button.button_down.connect(_on_play_pressed)
+	box.add_child(play_button)
+	network_status = Label.new()
+	network_status.text = "Web alpha: player collision and moderation are not in yet."
+	network_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	network_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	network_status.add_theme_font_size_override("font_size", 12)
+	box.add_child(network_status)
+
+func default_server_url() -> String:
+	if OS.has_feature("web"):
+		var result = JavaScriptBridge.eval("(function(){return (location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws'})()", true)
+		if typeof(result) == TYPE_STRING and not str(result).is_empty():
+			return str(result)
+	return "ws://127.0.0.1:8080/ws"
+
+func _on_play_pressed() -> void:
+	play_button.disabled = true
+	network_status.text = "Connecting…"
+	network.open(default_server_url(), name_input.text, room_input.text)
+
+func _on_network_connection_changed(connected: bool, message: String) -> void:
+	if network_overlay == null or network_overlay.visible == false:
+		return
+	if connected:
+		network_status.text = "Joining room…"
+	else:
+		network_status.text = message
+		play_button.disabled = false
+
+func color_from_array(value, fallback: Color) -> Color:
+	if typeof(value) == TYPE_ARRAY and value.size() >= 3:
+		return Color(float(value[0]), float(value[1]), float(value[2]))
+	return fallback
+
+func vector_from_array(value, fallback: Vector3) -> Vector3:
+	if typeof(value) == TYPE_ARRAY and value.size() >= 3:
+		return Vector3(float(value[0]), float(value[1]), float(value[2]))
+	return fallback
+
+func spawn_remote_player(player_data: Dictionary) -> void:
+	var remote_id := str(player_data.get("id", ""))
+	if remote_id.is_empty() or remote_id == network.player_id or remote_players.has(remote_id):
+		return
+	var remote = RumblerScript.new()
+	remote.is_remote = true
+	remote.position = vector_from_array(player_data.get("spawn", []), Vector3(0, 0.8, 9))
+	remote.body_color = color_from_array(player_data.get("color", []), Color(0.36, 0.85, 0.54))
+	remote.set_display_name(str(player_data.get("name", "Rumbler")))
+	remote.network_target_position = remote.position
+	remote.collision_layer = 0
+	remote.collision_mask = 0
+	add_child(remote)
+	remote_players[remote_id] = remote
+
+func _on_network_welcome(data: Dictionary) -> void:
+	player.set_body_color(color_from_array(data.get("color", []), player.body_color))
+	player.global_position = vector_from_array(data.get("spawn", []), player.global_position)
+	player.set_display_name(name_input.text)
+	for bot in bots:
+		bot.queue_free()
+	bots.clear()
+	var others = data.get("players", [])
+	if typeof(others) == TYPE_ARRAY:
+		for other in others:
+			if typeof(other) == TYPE_DICTIONARY:
+				spawn_remote_player(other)
+	network_overlay.visible = false
+	events_label.text = "Players %d" % (remote_players.size() + 1)
+
+func _on_network_player_joined(player_data: Dictionary) -> void:
+	spawn_remote_player(player_data)
+	events_label.text = "Players %d" % (remote_players.size() + 1)
+
+func _on_network_player_state(player_data: Dictionary) -> void:
+	var remote_id := str(player_data.get("id", ""))
+	if not remote_players.has(remote_id):
+		return
+	var remote = remote_players[remote_id]
+	remote.network_target_position = vector_from_array(player_data.get("pos", []), remote.network_target_position)
+	remote.network_target_rotation = float(player_data.get("rot", 0.0))
+
+func _on_network_player_left(player_id: String) -> void:
+	if remote_players.has(player_id):
+		remote_players[player_id].queue_free()
+		remote_players.erase(player_id)
+	events_label.text = "Players %d" % (remote_players.size() + 1)
+
+func add_finish_line(line: String) -> void:
+	finish_lines.push_front(line)
+	while finish_lines.size() > 3:
+		finish_lines.pop_back()
+	var player_line := "Players %d" % (remote_players.size() + 1)
+	events_label.text = player_line + "\n" + "\n".join(finish_lines)
+
+func _on_network_player_finished(data: Dictionary) -> void:
+	if str(data.get("id", "")) == network.player_id:
+		return
+	add_finish_line("%s finished %s" % [str(data.get("name", "A rumbler")), str(data.get("time", ""))])
+
 func _process(_delta: float) -> void:
 	if player and joystick:
 		player.external_vector = joystick.output
@@ -276,6 +452,11 @@ func _process(_delta: float) -> void:
 		var target: Vector3 = player.global_position
 		camera.global_position = camera.global_position.lerp(target + Vector3(0, 6.8, 10.5), 0.12)
 		camera.look_at(target + Vector3(0, 1.0, -4.2), Vector3.UP)
+	if network and network.player_id != "" and player:
+		network_send_clock -= _delta
+		if network_send_clock <= 0.0:
+			network_send_clock = 0.09
+			network.send_state(player.global_position, player.rotation.y, best_checkpoint, finished)
 	if not finished:
 		hud_label.text = "%s   Checkpoint %d/3   WASD/arrows + Space" % [format_elapsed(), best_checkpoint]
 
@@ -287,6 +468,8 @@ func format_elapsed() -> String:
 
 func _on_checkpoint_reached(index: int) -> void:
 	best_checkpoint = max(best_checkpoint, index)
+	if network:
+		network.send_checkpoint(best_checkpoint)
 
 func _on_finish_entered(body: Node3D) -> void:
 	if body == player and not finished:
@@ -294,3 +477,5 @@ func _on_finish_entered(body: Node3D) -> void:
 		player.finish()
 		result_label.text = "Time %s\nFalls are part of the show." % format_elapsed()
 		result_panel.visible = true
+		if network:
+			network.send_finish(format_elapsed())

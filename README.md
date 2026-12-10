@@ -4,16 +4,17 @@ Open-source mobile multiplayer obstacle-course party game prototype built with G
 
 ## Current state
 
-The repository currently contains the first playable offline vertical slice:
+The repository currently contains the first playable web-alpha vertical slice:
 
 - one colorful obstacle-course race level;
 - capsule player movement with jump and dive;
 - keyboard controls plus mobile-oriented joystick/buttons;
 - rotating sweepers, collapsing tiles, bounce pad, moving platforms, checkpoints, water reset, finish results, and rematch;
-- simple bot racers;
+- simple bot racers in offline practice;
+- browser multiplayer rooms for up to 12 players, synchronized through a lightweight WebSocket relay;
 - Nano Banana 3 concept references in `art/references/`.
 
-Multiplayer, Nakama, Android export validation, avatar customization, and creator tooling are not implemented yet.
+The hosted web alpha is intentionally simple: player collision, authoritative physics, moderation, Nakama accounts, Android export validation, deeper avatar customization, and creator tooling are not implemented yet.
 
 ## Run locally
 
@@ -33,3 +34,15 @@ timeout 20 godot --headless --path . --script res://tests/smoke.gd
 ```
 
 CI runs the same smoke test with Godot 4.4.1.
+
+## Web alpha server
+
+The `server/` Node service serves the exported Godot web build in `web-build/` and relays room state at `/ws`:
+
+```bash
+cd server
+npm ci
+PORT=8080 npm start
+```
+
+Open `http://localhost:8080`, enter a name, keep the same room code as your friends, and press **Play with friends**. The default room is `castle`.

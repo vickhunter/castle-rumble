@@ -18,3 +18,8 @@ jobs:
         run: /tmp/godot/Godot_v4.4.1-stable_linux.x86_64 --headless --path . --quit
       - name: Run gameplay smoke test
         run: timeout 20 /tmp/godot/Godot_v4.4.1-stable_linux.x86_64 --headless --path . --script res://tests/smoke.gd
+      - name: Check multiplayer server
+        run: |
+          cd server
+          npm ci
+          npm run check

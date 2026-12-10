@@ -10,3 +10,5 @@ dist/
 android/
 ios/
 .DS_Store
+
+server/node_modules/

@@ -8,6 +8,7 @@ class_name Rumbler
 @export var dive_velocity := -12.0
 @export var is_bot := false
 @export var bot_lane := 0.0
+@export var is_remote := false
 
 var external_vector := Vector2.ZERO
 var respawn_point := Vector3(0, 1, 8)
@@ -16,6 +17,10 @@ var finished := false
 var jump_buffer := 0.0
 var dive_buffer := 0.0
 var bot_clock := 0.0
+var network_target_position := Vector3.ZERO
+var network_target_rotation := 0.0
+var display_name := ""
+var body_material: StandardMaterial3D
 
 func _ready() -> void:
 	floor_snap_length = 0.35
@@ -37,13 +42,37 @@ func material_for(color: Color) -> StandardMaterial3D:
 	material.roughness = 0.72
 	return material
 
+func set_body_color(color: Color) -> void:
+	body_color = color
+	if body_material:
+		body_material.albedo_color = color
+
+func set_display_name(next_name: String) -> void:
+	display_name = next_name
+	if display_name.is_empty():
+		return
+	var label := Label3D.new()
+	label.text = display_name
+	label.position = Vector3(0, 1.85, 0)
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 42
+	label.modulate = Color.WHITE
+	label.outline_modulate = Color(0.06, 0.08, 0.12)
+	label.outline_size = 8
+	add_child(label)
+
 func add_mesh(mesh: Mesh, position: Vector3, color: Color, scale := Vector3.ONE) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
 	instance.position = position
 	instance.scale = scale
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	instance.material_override = material_for(color)
+	var material := material_for(color)
+	if color == body_color:
+		if body_material == null:
+			body_material = material
+		material = body_material
+	instance.material_override = material
 	add_child(instance)
 	return instance
 
@@ -103,6 +132,10 @@ func keyboard_vector() -> Vector2:
 	return Vector2(x, y)
 
 func _physics_process(delta: float) -> void:
+	if is_remote:
+		global_position = global_position.lerp(network_target_position, minf(1.0, delta * 12.0))
+		rotation.y = lerp_angle(rotation.y, network_target_rotation, minf(1.0, delta * 10.0))
+		return
 	jump_buffer = maxf(0.0, jump_buffer - delta)
 	dive_buffer = maxf(0.0, dive_buffer - delta)
 	bot_clock += delta
