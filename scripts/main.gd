@@ -699,6 +699,9 @@ func _on_checkpoint_reached(index: int) -> void:
 
 func _on_finish_entered(body: Node3D) -> void:
 	if body == player and not finished:
+		if network != null and network.player_id != "" and best_checkpoint < 3:
+			hud_label.text = "Checkpoint %d/3 — go back for the missing gate" % best_checkpoint
+			return
 		finished = true
 		player.finish()
 		result_label.text = "Time %s\nFalls are part of the show." % format_elapsed()
