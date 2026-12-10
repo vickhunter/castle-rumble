@@ -25,7 +25,12 @@ const mimeTypes = {
 };
 
 function safeStaticPath(urlPath) {
-  const clean = decodeURIComponent(urlPath.split('?')[0]).replace(/\\/g, '/');
+  let clean;
+  try {
+    clean = decodeURIComponent(urlPath.split('?')[0]).replace(/\\/g, '/');
+  } catch (_) {
+    return null;
+  }
   const requested = clean === '/' ? '/index.html' : clean;
   const resolved = path.resolve(ROOT, `.${requested}`);
   return resolved.startsWith(ROOT) ? resolved : null;
