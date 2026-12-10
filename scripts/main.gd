@@ -222,6 +222,7 @@ func create_racers() -> void:
 	camera = Camera3D.new()
 	camera.fov = 58
 	add_child(camera)
+	camera.global_position = player.global_position + Vector3(0, 6.8, 10.5)
 	camera.make_current()
 
 func create_ui() -> void:
@@ -356,7 +357,7 @@ func create_network_ui() -> void:
 
 func default_server_url() -> String:
 	if OS.has_feature("web"):
-		var result = JavaScriptBridge.eval("(function(){return (location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws'})()", true)
+		var result = JavaScriptBridge.eval("(function(){if(location.host.indexOf('github.io')!==-1)return 'wss://castle-rumble.dailystarapp.workers.dev/ws';return (location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws'})()", true)
 		if typeof(result) == TYPE_STRING and not str(result).is_empty():
 			return str(result)
 	return "ws://127.0.0.1:8080/ws"

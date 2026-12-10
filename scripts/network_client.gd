@@ -23,7 +23,8 @@ func open(url: String, next_name: String, next_room: String) -> void:
 		player_name = "Rumbler"
 	if room.is_empty():
 		room = "castle"
-	var error := peer.connect_to_url(url)
+	var separator := "&" if url.contains("?") else "?"
+	var error := peer.connect_to_url(url + separator + "room=" + room.uri_encode())
 	if error != OK:
 		last_error = "Could not start websocket connection"
 		connection_changed.emit(false, last_error)
