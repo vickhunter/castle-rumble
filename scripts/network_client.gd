@@ -6,6 +6,10 @@ signal player_joined(player_data: Dictionary)
 signal player_state_received(player_data: Dictionary)
 signal player_left(player_id: String)
 signal finish_received(data: Dictionary)
+signal race_countdown_received(data: Dictionary)
+signal race_started_received(data: Dictionary)
+signal race_results_received(data: Dictionary)
+signal race_reset_received(data: Dictionary)
 signal connection_changed(connected: bool, message: String)
 
 var peer := WebSocketPeer.new()
@@ -16,6 +20,8 @@ var connected := false
 var last_error := ""
 var welcome_data := {}
 var connection_attempted := false
+var server_time_offset := 0.0
+var heartbeat_clock := 0.0
 
 func open(url: String, next_name: String, next_room: String) -> void:
 	close()
@@ -36,6 +42,7 @@ func open(url: String, next_name: String, next_room: String) -> void:
 func close() -> void:
 	connected = false
 	player_id = ""
+	heartbeat_clock = 0.0
 	if peer.get_ready_state() != WebSocketPeer.STATE_CLOSED:
 		peer.close()
 
@@ -43,11 +50,13 @@ func send_json(data: Dictionary) -> void:
 	if connected and peer.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		peer.send_text(JSON.stringify(data))
 
-func send_state(position: Vector3, rotation_y: float, checkpoint: int, finished: bool) -> void:
+func send_state(position: Vector3, rotation_y: float, velocity: Vector3, anim: String, checkpoint: int, finished: bool) -> void:
 	send_json({
 		"type": "state",
 		"pos": [position.x, position.y, position.z],
 		"rot": rotation_y,
+		"vel": [velocity.x, velocity.y, velocity.z],
+		"anim": anim,
 		"checkpoint": checkpoint,
 		"finished": finished
 	})
@@ -58,7 +67,17 @@ func send_checkpoint(index: int) -> void:
 func send_finish(time_text: String) -> void:
 	send_json({"type": "finish", "time": time_text})
 
-func _process(_delta: float) -> void:
+func send_start_race() -> void:
+	send_json({"type": "start_race"})
+
+func server_now() -> float:
+	return float(Time.get_ticks_msec()) + server_time_offset
+
+func update_server_time(message: Dictionary) -> void:
+	if message.has("serverNow"):
+		server_time_offset = float(message.get("serverNow", 0.0)) - float(Time.get_ticks_msec())
+
+func _process(delta: float) -> void:
 	peer.poll()
 	var state := peer.get_ready_state()
 	if state == WebSocketPeer.STATE_CONNECTING:
@@ -81,6 +100,11 @@ func _process(_delta: float) -> void:
 		connection_changed.emit(true, "Connected")
 		send_json({"type": "join", "name": player_name, "room": room})
 
+	heartbeat_clock -= delta
+	if heartbeat_clock <= 0.0:
+		heartbeat_clock = 5.0
+		send_json({"type": "ping"})
+
 	while peer.get_available_packet_count() > 0:
 		var packet := peer.get_packet().get_string_from_utf8()
 		var parsed = JSON.parse_string(packet)
@@ -89,6 +113,7 @@ func _process(_delta: float) -> void:
 		handle_message(parsed)
 
 func handle_message(message: Dictionary) -> void:
+	update_server_time(message)
 	match str(message.get("type", "")):
 		"welcome":
 			player_id = str(message.get("id", ""))
@@ -104,6 +129,14 @@ func handle_message(message: Dictionary) -> void:
 			player_left.emit(str(message.get("id", "")))
 		"player_finished":
 			finish_received.emit(message)
+		"race_countdown":
+			race_countdown_received.emit(message)
+		"race_started":
+			race_started_received.emit(message)
+		"race_results":
+			race_results_received.emit(message)
+		"race_reset":
+			race_reset_received.emit(message)
 		"error":
 			last_error = str(message.get("message", "Server error"))
 			connection_changed.emit(false, last_error)

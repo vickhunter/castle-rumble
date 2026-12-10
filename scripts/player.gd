@@ -19,8 +19,11 @@ var dive_buffer := 0.0
 var bot_clock := 0.0
 var network_target_position := Vector3.ZERO
 var network_target_rotation := 0.0
+var network_target_velocity := Vector3.ZERO
+var network_anim := "run"
 var display_name := ""
 var body_material: StandardMaterial3D
+var name_label: Label3D
 
 func _ready() -> void:
 	floor_snap_length = 0.35
@@ -51,15 +54,18 @@ func set_display_name(next_name: String) -> void:
 	display_name = next_name
 	if display_name.is_empty():
 		return
-	var label := Label3D.new()
-	label.text = display_name
-	label.position = Vector3(0, 1.85, 0)
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.font_size = 42
-	label.modulate = Color.WHITE
-	label.outline_modulate = Color(0.06, 0.08, 0.12)
-	label.outline_size = 8
-	add_child(label)
+	if name_label and is_instance_valid(name_label):
+		name_label.text = display_name
+		return
+	name_label = Label3D.new()
+	name_label.text = display_name
+	name_label.position = Vector3(0, 1.85, 0)
+	name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	name_label.font_size = 42
+	name_label.modulate = Color.WHITE
+	name_label.outline_modulate = Color(0.06, 0.08, 0.12)
+	name_label.outline_size = 8
+	add_child(name_label)
 
 func add_mesh(mesh: Mesh, position: Vector3, color: Color, scale := Vector3.ONE) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
@@ -131,10 +137,27 @@ func keyboard_vector() -> Vector2:
 		y += 1.0
 	return Vector2(x, y)
 
+func current_anim() -> String:
+	if finished:
+		return "finish"
+	if not is_on_floor():
+		if velocity.y < -8.0:
+			return "dive"
+		return "jump" if velocity.y > 0.5 else "fall"
+	if abs(velocity.x) + abs(velocity.z) > 0.4:
+		return "run"
+	return "idle"
+
 func _physics_process(delta: float) -> void:
 	if is_remote:
-		global_position = global_position.lerp(network_target_position, minf(1.0, delta * 12.0))
+		var target := network_target_position + network_target_velocity * 0.08
+		if global_position.distance_to(target) > 6.0:
+			global_position = target
+		else:
+			global_position = global_position.lerp(target, minf(1.0, delta * 15.0))
 		rotation.y = lerp_angle(rotation.y, network_target_rotation, minf(1.0, delta * 10.0))
+		var target_pitch := -0.35 if network_anim == "dive" else 0.12 if network_anim == "jump" else 0.0
+		rotation.x = lerpf(rotation.x, target_pitch, minf(1.0, delta * 8.0))
 		return
 	jump_buffer = maxf(0.0, jump_buffer - delta)
 	dive_buffer = maxf(0.0, dive_buffer - delta)

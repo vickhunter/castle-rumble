@@ -24,11 +24,20 @@ var network_status: Label
 var name_input: LineEdit
 var room_input: LineEdit
 var play_button: Button
+var race_button: Button
+var copy_invite_button: Button
+var dive_touch: TouchScreenButton
+var jump_touch: TouchScreenButton
 var events_label: Label
 var remote_players := {}
 var bots: Array = []
 var network_send_clock := 0.0
 var finish_lines: Array[String] = []
+var course_time_nodes: Array = []
+var room_phase := "offline"
+var countdown_end_at := 0.0
+var round_start_at := 0.0
+var player_spawn := Vector3(0, 0.8, 8)
 
 func _ready() -> void:
 	start_msec = Time.get_ticks_msec()
@@ -112,6 +121,7 @@ func create_course() -> void:
 	sweeper.length = 7.4
 	sweeper.hazard_color = coral
 	add_child(sweeper)
+	course_time_nodes.append(sweeper)
 
 	var second_sweeper := RotatorScript.new()
 	second_sweeper.position = Vector3(0, 0.2, -34)
@@ -119,6 +129,7 @@ func create_course() -> void:
 	second_sweeper.rotation_speed = -2.15
 	second_sweeper.hazard_color = violet
 	add_child(second_sweeper)
+	course_time_nodes.append(second_sweeper)
 
 	var bounce := BouncePadScript.new()
 	bounce.position = Vector3(0, 0.25, -39)
@@ -139,6 +150,8 @@ func create_course() -> void:
 	moving_one.speed = 1.35
 	moving_one.platform_color = leaf
 	add_child(moving_one)
+	moving_one.origin = moving_one.position
+	course_time_nodes.append(moving_one)
 
 	var moving_two := MovingPlatformScript.new()
 	moving_two.position = Vector3(1.2, 0, -75)
@@ -147,6 +160,8 @@ func create_course() -> void:
 	moving_two.speed = 1.1
 	moving_two.platform_color = foam
 	add_child(moving_two)
+	moving_two.origin = moving_two.position
+	course_time_nodes.append(moving_two)
 
 	add_checkpoint(Vector3(0, 0.3, -12), 1)
 	add_checkpoint(Vector3(0, 0.3, -60), 2)
@@ -244,46 +259,80 @@ func create_ui() -> void:
 	layer.add_child(events_label)
 
 	joystick = JoystickScript.new()
-	joystick.position = Vector2(22, 690)
-	joystick.size = Vector2(112, 112)
+	joystick.anchor_top = 1.0
+	joystick.anchor_bottom = 1.0
+	joystick.offset_left = 22
+	joystick.offset_top = -154
+	joystick.offset_right = 134
+	joystick.offset_bottom = -42
 	layer.add_child(joystick)
 
 	var dive_button := Button.new()
 	dive_button.text = "DIVE"
-	dive_button.position = Vector2(220, 735)
-	dive_button.size = Vector2(68, 68)
+	dive_button.anchor_left = 1.0
+	dive_button.anchor_right = 1.0
+	dive_button.anchor_top = 1.0
+	dive_button.anchor_bottom = 1.0
+	dive_button.offset_left = -170
+	dive_button.offset_right = -102
+	dive_button.offset_top = -109
+	dive_button.offset_bottom = -41
 	dive_button.add_theme_font_size_override("font_size", 14)
 	dive_button.button_down.connect(func() -> void: player.queue_dive())
 	layer.add_child(dive_button)
 
 	var jump_button := Button.new()
 	jump_button.text = "JUMP"
-	jump_button.position = Vector2(298, 706)
-	jump_button.size = Vector2(78, 78)
+	jump_button.anchor_left = 1.0
+	jump_button.anchor_right = 1.0
+	jump_button.anchor_top = 1.0
+	jump_button.anchor_bottom = 1.0
+	jump_button.offset_left = -92
+	jump_button.offset_right = -14
+	jump_button.offset_top = -138
+	jump_button.offset_bottom = -60
 	jump_button.add_theme_font_size_override("font_size", 15)
 	jump_button.button_down.connect(func() -> void: player.queue_jump())
 	layer.add_child(jump_button)
 
-	var dive_touch := TouchScreenButton.new()
+	dive_touch = TouchScreenButton.new()
 	var dive_shape := RectangleShape2D.new()
 	dive_shape.size = Vector2(68, 68)
 	dive_touch.shape = dive_shape
-	dive_touch.position = Vector2(254, 769)
 	dive_touch.pressed.connect(func() -> void: player.queue_dive())
 	layer.add_child(dive_touch)
 
-	var jump_touch := TouchScreenButton.new()
+	jump_touch = TouchScreenButton.new()
 	var jump_shape := RectangleShape2D.new()
 	jump_shape.size = Vector2(78, 78)
 	jump_touch.shape = jump_shape
-	jump_touch.position = Vector2(337, 745)
 	jump_touch.pressed.connect(func() -> void: player.queue_jump())
 	layer.add_child(jump_touch)
 
+	race_button = Button.new()
+	race_button.text = "START RACE"
+	race_button.visible = false
+	race_button.anchor_left = 0.5
+	race_button.anchor_right = 0.5
+	race_button.anchor_top = 1.0
+	race_button.anchor_bottom = 1.0
+	race_button.offset_left = -95
+	race_button.offset_right = 95
+	race_button.offset_top = -218
+	race_button.offset_bottom = -170
+	race_button.button_down.connect(_on_race_button_pressed)
+	layer.add_child(race_button)
+
 	result_panel = PanelContainer.new()
 	result_panel.visible = false
-	result_panel.position = Vector2(36, 250)
-	result_panel.size = Vector2(318, 190)
+	result_panel.anchor_left = 0.5
+	result_panel.anchor_right = 0.5
+	result_panel.anchor_top = 0.5
+	result_panel.anchor_bottom = 0.5
+	result_panel.offset_left = -159
+	result_panel.offset_right = 159
+	result_panel.offset_top = -95
+	result_panel.offset_bottom = 95
 	layer.add_child(result_panel)
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 22)
@@ -304,7 +353,7 @@ func create_ui() -> void:
 	box.add_child(result_label)
 	var restart := Button.new()
 	restart.text = "REMATCH"
-	restart.button_down.connect(func() -> void: get_tree().reload_current_scene())
+	restart.button_down.connect(_on_rematch_pressed)
 	box.add_child(restart)
 
 
@@ -315,6 +364,10 @@ func create_network_ui() -> void:
 	network.player_state_received.connect(_on_network_player_state)
 	network.player_left.connect(_on_network_player_left)
 	network.finish_received.connect(_on_network_player_finished)
+	network.race_countdown_received.connect(_on_network_race_countdown)
+	network.race_started_received.connect(_on_network_race_started)
+	network.race_results_received.connect(_on_network_race_results)
+	network.race_reset_received.connect(_on_network_race_reset)
 	network.connection_changed.connect(_on_network_connection_changed)
 	add_child(network)
 
@@ -323,13 +376,18 @@ func create_network_ui() -> void:
 	add_child(layer)
 	network_overlay = ColorRect.new()
 	network_overlay.color = Color(0.04, 0.07, 0.12, 0.72)
-	network_overlay.position = Vector2.ZERO
-	network_overlay.size = Vector2(390, 844)
+	network_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(network_overlay)
 
 	var panel := PanelContainer.new()
-	panel.position = Vector2(28, 214)
-	panel.size = Vector2(334, 344)
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -167
+	panel.offset_right = 167
+	panel.offset_top = -190
+	panel.offset_bottom = 190
 	network_overlay.add_child(panel)
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 22)
@@ -358,7 +416,16 @@ func create_network_ui() -> void:
 	room_input = LineEdit.new()
 	room_input.placeholder_text = "Room code"
 	room_input.text = "castle"
+	if OS.has_feature("web"):
+		var room_from_url = JavaScriptBridge.eval("(new URLSearchParams(location.search)).get('room') || ''", true)
+		if typeof(room_from_url) == TYPE_STRING and not str(room_from_url).is_empty():
+			room_input.text = str(room_from_url)
 	box.add_child(room_input)
+	copy_invite_button = Button.new()
+	copy_invite_button.text = "COPY INVITE LINK"
+	copy_invite_button.custom_minimum_size = Vector2(0, 36)
+	copy_invite_button.button_down.connect(_on_copy_invite_pressed)
+	box.add_child(copy_invite_button)
 	play_button = Button.new()
 	play_button.text = "PLAY WITH FRIENDS"
 	play_button.custom_minimum_size = Vector2(0, 48)
@@ -383,6 +450,87 @@ func default_server_url() -> String:
 			return str(result)
 	return "ws://127.0.0.1:8080/ws"
 
+func _on_copy_invite_pressed() -> void:
+	var room := room_input.text.strip_edges()
+	if room.is_empty():
+		room = "castle"
+	var invite_url := "https://castle-rumble.dailystarapp.workers.dev/?room=" + room.uri_encode()
+	if OS.has_feature("web"):
+		var result = JavaScriptBridge.eval("location.origin+location.pathname+'?room=" + room.uri_encode() + "'", true)
+		if typeof(result) == TYPE_STRING and not str(result).is_empty():
+			invite_url = str(result)
+	DisplayServer.clipboard_set(invite_url)
+	network_status.text = "Invite link copied. Send it to your friends."
+
+func _on_race_button_pressed() -> void:
+	if network != null:
+		network.send_start_race()
+
+func _on_rematch_pressed() -> void:
+	if network != null and network.player_id != "":
+		network.send_start_race()
+	else:
+		get_tree().reload_current_scene()
+
+func clear_remote_players() -> void:
+	for remote_id in remote_players.keys():
+		var remote = remote_players[remote_id]
+		if is_instance_valid(remote):
+			remote.queue_free()
+	remote_players.clear()
+
+func reset_local_race(enable_control: bool) -> void:
+	finished = false
+	best_checkpoint = 0
+	finish_lines.clear()
+	result_panel.visible = false
+	if player:
+		player.finished = false
+		player.velocity = Vector3.ZERO
+		player.global_position = player_spawn
+		player.set_respawn(player_spawn)
+		player.control_enabled = enable_control
+
+func placements_text(placements) -> String:
+	var lines: Array[String] = []
+	if typeof(placements) == TYPE_ARRAY:
+		for item in placements:
+			if typeof(item) == TYPE_DICTIONARY:
+				lines.append("#%s  %s  %s" % [str(item.get("placement", "")), str(item.get("name", "Rumbler")), str(item.get("time", ""))])
+	return "\n".join(lines) if lines.size() > 0 else "No finishers yet."
+
+func apply_room_state(data: Dictionary) -> void:
+	room_phase = str(data.get("phase", room_phase))
+	countdown_end_at = float(data.get("countdownEndAt", countdown_end_at))
+	round_start_at = float(data.get("roundStartAt", round_start_at))
+	match room_phase:
+		"lobby":
+			reset_local_race(false)
+			race_button.text = "START RACE"
+			race_button.visible = true
+		"countdown":
+			race_button.visible = false
+			player.control_enabled = false
+		"racing":
+			race_button.visible = false
+			var elapsed_ms := maxf(0.0, network.server_now() - round_start_at)
+			start_msec = Time.get_ticks_msec() - int(elapsed_ms)
+			player.control_enabled = not finished
+		"results":
+			player.control_enabled = false
+			race_button.text = "START REMATCH"
+			race_button.visible = true
+			result_label.text = placements_text(data.get("placements", []))
+			result_panel.visible = true
+	events_label.text = "Players %d" % (remote_players.size() + 1)
+
+func current_course_time() -> float:
+	if network != null and network.player_id != "":
+		if round_start_at <= 0.0:
+			return 0.0
+		return maxf(0.0, (network.server_now() - round_start_at) / 1000.0)
+	return maxf(0.0, float(Time.get_ticks_msec() - start_msec) / 1000.0)
+
 func _on_play_pressed() -> void:
 	play_button.disabled = true
 	network_status.text = "Connecting…"
@@ -390,7 +538,12 @@ func _on_play_pressed() -> void:
 
 func _on_practice_pressed() -> void:
 	network.close()
+	clear_remote_players()
+	room_phase = "offline"
+	round_start_at = 0.0
 	start_msec = Time.get_ticks_msec()
+	player.control_enabled = true
+	race_button.visible = false
 	network_overlay.visible = false
 
 func _on_network_connection_changed(connected: bool, message: String) -> void:
@@ -399,6 +552,11 @@ func _on_network_connection_changed(connected: bool, message: String) -> void:
 	if connected:
 		network_status.text = "Joining room…"
 	else:
+		clear_remote_players()
+		room_phase = "offline"
+		round_start_at = 0.0
+		player.control_enabled = true
+		race_button.visible = false
 		network_overlay.visible = true
 		network_status.text = message + " Tap Play with Friends to retry."
 		play_button.disabled = false
@@ -419,7 +577,8 @@ func spawn_remote_player(player_data: Dictionary) -> void:
 		return
 	var remote = RumblerScript.new()
 	remote.is_remote = true
-	remote.position = vector_from_array(player_data.get("spawn", []), Vector3(0, 0.8, 9))
+	var spawn_position := vector_from_array(player_data.get("spawn", []), Vector3(0, 0.8, 9))
+	remote.position = vector_from_array(player_data.get("pos", []), spawn_position)
 	remote.body_color = color_from_array(player_data.get("color", []), Color(0.36, 0.85, 0.54))
 	remote.set_display_name(str(player_data.get("name", "Rumbler")))
 	remote.network_target_position = remote.position
@@ -430,9 +589,11 @@ func spawn_remote_player(player_data: Dictionary) -> void:
 
 func _on_network_welcome(data: Dictionary) -> void:
 	network_overlay.visible = false
-	start_msec = Time.get_ticks_msec()
+	clear_remote_players()
+	player_spawn = vector_from_array(data.get("spawn", []), player_spawn)
+	player.set_respawn(player_spawn)
 	player.set_body_color(color_from_array(data.get("color", []), player.body_color))
-	player.global_position = vector_from_array(data.get("spawn", []), player.global_position)
+	player.global_position = player_spawn
 	player.set_display_name(name_input.text)
 	for bot in bots:
 		bot.queue_free()
@@ -442,7 +603,7 @@ func _on_network_welcome(data: Dictionary) -> void:
 		for other in others:
 			if typeof(other) == TYPE_DICTIONARY:
 				spawn_remote_player(other)
-	events_label.text = "Players %d" % (remote_players.size() + 1)
+	apply_room_state(data)
 
 func _on_network_player_joined(player_data: Dictionary) -> void:
 	spawn_remote_player(player_data)
@@ -454,7 +615,9 @@ func _on_network_player_state(player_data: Dictionary) -> void:
 		return
 	var remote = remote_players[remote_id]
 	remote.network_target_position = vector_from_array(player_data.get("pos", []), remote.network_target_position)
+	remote.network_target_velocity = vector_from_array(player_data.get("vel", []), Vector3.ZERO)
 	remote.network_target_rotation = float(player_data.get("rot", 0.0))
+	remote.network_anim = str(player_data.get("anim", "run"))
 
 func _on_network_player_left(player_id: String) -> void:
 	if remote_players.has(player_id):
@@ -471,10 +634,39 @@ func add_finish_line(line: String) -> void:
 
 func _on_network_player_finished(data: Dictionary) -> void:
 	if str(data.get("id", "")) == network.player_id:
+		result_label.text = "Time %s\nPlacement #%s" % [str(data.get("time", format_elapsed())), str(data.get("placement", ""))]
+		result_panel.visible = true
 		return
-	add_finish_line("%s finished %s" % [str(data.get("name", "A rumbler")), str(data.get("time", ""))])
+	add_finish_line("#%s %s finished %s" % [str(data.get("placement", "")), str(data.get("name", "A rumbler")), str(data.get("time", ""))])
+
+func _on_network_race_countdown(data: Dictionary) -> void:
+	apply_room_state(data)
+	reset_local_race(false)
+
+func _on_network_race_started(data: Dictionary) -> void:
+	apply_room_state(data)
+	reset_local_race(true)
+	var elapsed_ms := maxf(0.0, network.server_now() - round_start_at)
+	start_msec = Time.get_ticks_msec() - int(elapsed_ms)
+
+func _on_network_race_results(data: Dictionary) -> void:
+	apply_room_state(data)
+
+func _on_network_race_reset(data: Dictionary) -> void:
+	apply_room_state(data)
+
+func _physics_process(_delta: float) -> void:
+	var course_time := current_course_time()
+	for node in course_time_nodes:
+		if is_instance_valid(node) and node.has_method("set_course_time"):
+			node.set_course_time(course_time)
 
 func _process(_delta: float) -> void:
+	var viewport_size := get_viewport().get_visible_rect().size
+	if dive_touch:
+		dive_touch.position = Vector2(viewport_size.x - 136, viewport_size.y - 75)
+	if jump_touch:
+		jump_touch.position = Vector2(viewport_size.x - 53, viewport_size.y - 99)
 	if player and joystick:
 		player.external_vector = joystick.output
 	if player and camera:
@@ -484,20 +676,25 @@ func _process(_delta: float) -> void:
 	if network and network.player_id != "" and player:
 		network_send_clock -= _delta
 		if network_send_clock <= 0.0:
-			network_send_clock = 0.09
-			network.send_state(player.global_position, player.rotation.y, best_checkpoint, finished)
-	if not finished:
+			network_send_clock = 0.07
+			network.send_state(player.global_position, player.rotation.y, player.velocity, player.current_anim(), best_checkpoint, finished)
+	if room_phase == "countdown" and network != null:
+		var remaining := maxi(1, int(ceil((countdown_end_at - network.server_now()) / 1000.0)))
+		hud_label.text = "Race starts in %d" % remaining
+	elif room_phase == "lobby" and network and network.player_id != "":
+		hud_label.text = "Lobby — anyone can start the race"
+	elif not finished:
 		hud_label.text = "%s   Checkpoint %d/3   WASD/arrows + Space" % [format_elapsed(), best_checkpoint]
 
 func format_elapsed() -> String:
-	var elapsed := float(Time.get_ticks_msec() - start_msec) / 1000.0
+	var elapsed := maxf(0.0, float(Time.get_ticks_msec() - start_msec) / 1000.0)
 	var minutes := int(elapsed) / 60
 	var seconds := int(elapsed) % 60
 	return "%02d:%02d" % [minutes, seconds]
 
 func _on_checkpoint_reached(index: int) -> void:
 	best_checkpoint = max(best_checkpoint, index)
-	if network:
+	if network != null:
 		network.send_checkpoint(best_checkpoint)
 
 func _on_finish_entered(body: Node3D) -> void:
@@ -506,5 +703,5 @@ func _on_finish_entered(body: Node3D) -> void:
 		player.finish()
 		result_label.text = "Time %s\nFalls are part of the show." % format_elapsed()
 		result_panel.visible = true
-		if network:
+		if network != null:
 			network.send_finish(format_elapsed())

@@ -5,6 +5,7 @@ var output := Vector2.ZERO
 var active := false
 var knob_offset := Vector2.ZERO
 var radius := 52.0
+var active_touch_index := -1
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(112, 112)
@@ -23,26 +24,28 @@ func update_from_point(point: Vector2) -> void:
 
 func release_stick() -> void:
 	active = false
+	active_touch_index = -1
 	output = Vector2.ZERO
 	knob_offset = Vector2.ZERO
 	queue_redraw()
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
-		if event.pressed:
+		if event.pressed and active_touch_index == -1:
 			active = true
+			active_touch_index = event.index
 			update_from_point(event.position)
-		else:
+		elif not event.pressed and event.index == active_touch_index:
 			release_stick()
-	elif event is InputEventScreenDrag and active:
+	elif event is InputEventScreenDrag and active and event.index == active_touch_index:
 		update_from_point(event.position)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			active = true
 			update_from_point(event.position)
-		else:
+		elif active_touch_index == -1:
 			release_stick()
-	elif event is InputEventMouseMotion and active:
+	elif event is InputEventMouseMotion and active and active_touch_index == -1:
 		update_from_point(event.position)
 
 func _draw() -> void:

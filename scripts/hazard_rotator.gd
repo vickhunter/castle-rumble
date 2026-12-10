@@ -40,8 +40,8 @@ func _ready() -> void:
 	area.body_entered.connect(_on_body_entered)
 	add_child(area)
 
-func _process(delta: float) -> void:
-	rotate_y(rotation_speed * delta)
+func set_course_time(course_time: float) -> void:
+	rotation.y = rotation_speed * (course_time + abs(position.z) * 0.07)
 
 func _on_body_entered(body: Node3D) -> void:
 	if body.has_method("hit_by_hazard"):

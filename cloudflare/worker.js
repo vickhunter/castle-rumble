@@ -1,6 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 
 const MAX_PLAYERS_PER_ROOM = 12;
+const COUNTDOWN_MS = 3000;
+const RESULTS_MS = 15000;
+const RESULTS_RESET_MS = 8000;
+const PLAYER_TIMEOUT_MS = 300000;
+const MIN_RACE_MS = 8000;
 const COLORS = [
   [1.0, 0.36, 0.45],
   [0.36, 0.85, 0.54],
@@ -15,7 +20,6 @@ const COLORS = [
   [0.5, 0.58, 0.95],
   [0.9, 0.82, 0.42]
 ];
-
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -59,26 +63,90 @@ function send(ws, payload) {
   }
 }
 
+function formatMs(ms) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function validVec3(value) {
+  return Array.isArray(value) && value.length === 3 && value.every((n) => Number.isFinite(n));
+}
+
+function clampedVec3(value, limit) {
+  return value.map((n) => Math.max(-limit, Math.min(limit, n)));
+}
+
+function checkpointIsValid(checkpoint, pos) {
+  if (!validVec3(pos || [])) return false;
+  const requiredZ = { 1: -8, 2: -55, 3: -78 };
+  return pos[2] <= (requiredZ[checkpoint] || 999);
+}
+
 function publicPlayer(meta) {
   return {
     id: meta.id,
     name: meta.name,
     color: meta.color,
     spawn: meta.spawn,
+    slot: meta.slot,
     checkpoint: meta.checkpoint || 0,
     finished: Boolean(meta.finished),
+    finishTime: meta.finishTime || null,
     pos: meta.pos || null
   };
 }
 
+function defaultRoomState() {
+  return {
+    phase: "lobby",
+    countdownEndAt: 0,
+    roundStartAt: 0,
+    firstFinishAt: 0,
+    resultsResetAt: 0,
+    placements: []
+  };
+}
+
 export class RumbleRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.roomState = null;
+    this.ctx.blockConcurrencyWhile(async () => {
+      this.roomState = (await this.ctx.storage.get("roomState")) || defaultRoomState();
+    });
+  }
+
+  persistRoomState() {
+    this.ctx.waitUntil(this.ctx.storage.put("roomState", this.ensureRoomState()));
+  }
+
+  ensureRoomState() {
+    if (!this.roomState) {
+      this.roomState = defaultRoomState();
+    }
+    return this.roomState;
+  }
+
+  roomPayload() {
+    const state = this.ensureRoomState();
+    return {
+      phase: state.phase,
+      countdownEndAt: state.countdownEndAt,
+      roundStartAt: state.roundStartAt,
+      serverNow: Date.now(),
+      placements: state.placements
+    };
+  }
+
   async fetch(request) {
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
     }
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
-    server.serializeAttachment({ joined: false, lastStateAt: 0 });
+    server.serializeAttachment({ joined: false, lastStateAt: 0, lastSeenAt: 0 });
     this.ctx.acceptWebSocket(server);
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -95,8 +163,92 @@ export class RumbleRoom extends DurableObject {
     }
   }
 
+  broadcastAll(payload) {
+    this.broadcast(payload, null);
+  }
+
+  nextFreeSlot(players) {
+    const used = new Set(players.map((entry) => entry.meta.slot).filter((slot) => Number.isInteger(slot)));
+    for (let slot = 0; slot < MAX_PLAYERS_PER_ROOM; slot += 1) {
+      if (!used.has(slot)) return slot;
+    }
+    return 0;
+  }
+
+  resetRaceProgress() {
+    for (const entry of this.playerSockets()) {
+      entry.meta.checkpoint = 0;
+      entry.meta.finished = false;
+      entry.meta.finishTime = null;
+      entry.meta.finishMs = null;
+      entry.ws.serializeAttachment(entry.meta);
+    }
+  }
+
+  async scheduleAlarmAt(time) {
+    const existing = await this.ctx.storage.getAlarm();
+    if (existing === null || existing > time) {
+      await this.ctx.storage.setAlarm(time);
+    }
+  }
+
+  async enterCountdown() {
+    const state = this.ensureRoomState();
+    const now = Date.now();
+    if (state.phase === "countdown" || state.phase === "racing") return;
+    state.phase = "countdown";
+    state.countdownEndAt = now + COUNTDOWN_MS;
+    state.roundStartAt = 0;
+    state.firstFinishAt = 0;
+    state.resultsResetAt = 0;
+    state.placements = [];
+    this.resetRaceProgress();
+    this.persistRoomState();
+    this.broadcastAll({ type: "race_countdown", ...this.roomPayload(), players: this.playerSockets().map((entry) => publicPlayer(entry.meta)) });
+    await this.scheduleAlarmAt(state.countdownEndAt);
+  }
+
+  enterRace() {
+    const state = this.ensureRoomState();
+    state.phase = "racing";
+    state.roundStartAt = state.countdownEndAt || Date.now();
+    state.firstFinishAt = 0;
+    state.resultsResetAt = 0;
+    state.placements = [];
+    this.resetRaceProgress();
+    this.persistRoomState();
+    this.broadcastAll({ type: "race_started", ...this.roomPayload(), players: this.playerSockets().map((entry) => publicPlayer(entry.meta)) });
+  }
+
+  enterResults() {
+    const state = this.ensureRoomState();
+    if (state.phase !== "racing") return;
+    state.phase = "results";
+    state.resultsResetAt = Date.now() + RESULTS_RESET_MS;
+    this.persistRoomState();
+    this.broadcastAll({ type: "race_results", ...this.roomPayload(), players: this.playerSockets().map((entry) => publicPlayer(entry.meta)) });
+  }
+
+  enterLobby() {
+    const state = this.ensureRoomState();
+    state.phase = "lobby";
+    state.countdownEndAt = 0;
+    state.roundStartAt = 0;
+    state.firstFinishAt = 0;
+    state.resultsResetAt = 0;
+    state.placements = [];
+    this.resetRaceProgress();
+    this.persistRoomState();
+    this.broadcastAll({ type: "race_reset", ...this.roomPayload(), players: this.playerSockets().map((entry) => publicPlayer(entry.meta)) });
+  }
+
+  allPlayersFinished() {
+    const players = this.playerSockets();
+    return players.length > 0 && players.every((entry) => entry.meta.finished);
+  }
+
   async webSocketMessage(ws, message) {
-    if (typeof message !== "string") return;
+    if (typeof message !== "string" || message.length > 1024) return;
     let data;
     try {
       data = JSON.parse(message);
@@ -104,7 +256,8 @@ export class RumbleRoom extends DurableObject {
       return;
     }
     if (!data || typeof data !== "object") return;
-    let meta = ws.deserializeAttachment() || { joined: false, lastStateAt: 0 };
+    let meta = ws.deserializeAttachment() || { joined: false, lastStateAt: 0, lastSeenAt: 0 };
+    const now = Date.now();
 
     if (data.type === "join") {
       if (meta.joined) return;
@@ -113,21 +266,27 @@ export class RumbleRoom extends DurableObject {
         send(ws, { type: "error", message: "Room is full (12 players)." });
         return;
       }
-      const index = players.length;
+      const slot = this.nextFreeSlot(players);
       const id = crypto.randomUUID().slice(0, 8);
-      const angle = (index / MAX_PLAYERS_PER_ROOM) * Math.PI * 2;
+      const angle = (slot / MAX_PLAYERS_PER_ROOM) * Math.PI * 2;
       meta = {
         joined: true,
         id,
-        name: cleanText(data.name, `Rumbler ${index + 1}`, 18),
-        color: COLORS[index % COLORS.length],
+        slot,
+        name: cleanText(data.name, `Rumbler ${slot + 1}`, 18),
+        color: COLORS[slot % COLORS.length],
         spawn: [Math.sin(angle) * 2.2, 0.8, 8.7 + Math.cos(angle) * 1.1],
         checkpoint: 0,
         finished: false,
         finishTime: null,
+        finishMs: null,
         pos: null,
-        joinedAt: Date.now(),
-        lastStateAt: Date.now()
+        vel: null,
+        anim: "idle",
+        joinedAt: now,
+        lastStateAt: now,
+        lastSeenAt: now,
+        lastPosAt: 0
       };
       ws.serializeAttachment(meta);
       send(ws, {
@@ -135,31 +294,69 @@ export class RumbleRoom extends DurableObject {
         id,
         color: meta.color,
         spawn: meta.spawn,
-        players: players.map((entry) => publicPlayer(entry.meta))
+        slot,
+        players: players.map((entry) => publicPlayer(entry.meta)),
+        ...this.roomPayload()
       });
-      this.broadcast({ type: "player_joined", player: publicPlayer(meta) }, ws);
-      if ((await this.ctx.storage.getAlarm()) === null) {
-        await this.ctx.storage.setAlarm(Date.now() + 10000);
-      }
+      this.broadcast({ type: "player_joined", player: publicPlayer(meta), ...this.roomPayload() }, ws);
+      await this.scheduleAlarmAt(now + 10000);
       return;
     }
 
     if (!meta.joined) return;
+    meta.lastSeenAt = now;
+
+    if (data.type === "ping") {
+      ws.serializeAttachment(meta);
+      send(ws, { type: "pong", serverNow: now });
+      return;
+    }
+
+    if (data.type === "start_race") {
+      ws.serializeAttachment(meta);
+      await this.enterCountdown();
+      return;
+    }
 
     if (data.type === "state") {
-      const now = Date.now();
-      if (now - (meta.lastStateAt || 0) < 35) return;
-      meta.lastStateAt = now;
-      if (Array.isArray(data.pos) && data.pos.length === 3 && data.pos.every((n) => Number.isFinite(n))) {
-        meta.pos = data.pos.map((n) => Math.max(-200, Math.min(200, n)));
+      if (now - (meta.lastStateAt || 0) < 35) {
+        ws.serializeAttachment(meta);
+        return;
       }
-      meta.checkpoint = Math.max(meta.checkpoint || 0, Math.min(3, Number(data.checkpoint) || 0));
-      meta.finished = Boolean(data.finished);
+      meta.lastStateAt = now;
+      if (validVec3(data.pos || [])) {
+        const nextPos = clampedVec3(data.pos, 200);
+        let allowPosition = true;
+        if (validVec3(meta.pos || []) && meta.lastPosAt) {
+          const elapsed = Math.max(0.001, (now - meta.lastPosAt) / 1000);
+          const dx = nextPos[0] - meta.pos[0];
+          const dy = nextPos[1] - meta.pos[1];
+          const dz = nextPos[2] - meta.pos[2];
+          const speed = Math.sqrt(dx * dx + dy * dy + dz * dz) / elapsed;
+          const respawnLike = nextPos[1] < 3 && nextPos[2] > 4 && Math.abs(nextPos[0]) < 5;
+          if (speed > 45 && !respawnLike) allowPosition = false;
+        }
+        if (allowPosition) {
+          meta.pos = nextPos;
+          meta.lastPosAt = now;
+        }
+      }
+      if (validVec3(data.vel || [])) {
+        meta.vel = clampedVec3(data.vel, 30);
+      }
+      const anim = cleanText(data.anim, "run", 12);
+      meta.anim = ["idle", "run", "jump", "dive", "fall", "finish"].includes(anim) ? anim : "run";
+      const requestedCheckpoint = Math.floor(Number(data.checkpoint) || 0);
+      if (requestedCheckpoint === (meta.checkpoint || 0) + 1 && checkpointIsValid(requestedCheckpoint, meta.pos)) {
+        meta.checkpoint = requestedCheckpoint;
+      }
       ws.serializeAttachment(meta);
       this.broadcast({
         type: "player_state",
         id: meta.id,
         pos: meta.pos,
+        vel: meta.vel,
+        anim: meta.anim,
         rot: Number.isFinite(data.rot) ? data.rot : 0,
         checkpoint: meta.checkpoint,
         finished: meta.finished
@@ -168,34 +365,86 @@ export class RumbleRoom extends DurableObject {
     }
 
     if (data.type === "checkpoint") {
-      meta.checkpoint = Math.max(meta.checkpoint || 0, Math.min(3, Number(data.checkpoint) || 0));
+      const requestedCheckpoint = Math.floor(Number(data.checkpoint) || 0);
+      if (requestedCheckpoint === (meta.checkpoint || 0) + 1 && checkpointIsValid(requestedCheckpoint, meta.pos)) {
+        meta.checkpoint = requestedCheckpoint;
+      }
       ws.serializeAttachment(meta);
       return;
     }
 
     if (data.type === "finish") {
-      if (meta.finished) return;
+      const state = this.ensureRoomState();
+      const elapsed = state.roundStartAt ? now - state.roundStartAt : 0;
+      const validFinish = state.phase === "racing" && !meta.finished && (meta.checkpoint || 0) >= 3 && validVec3(meta.pos || []) && meta.pos[2] <= -90 && elapsed >= MIN_RACE_MS;
+      if (!validFinish) {
+        ws.serializeAttachment(meta);
+        return;
+      }
       meta.finished = true;
-      meta.finishTime = cleanText(data.time, "finished", 12);
+      meta.finishMs = elapsed;
+      meta.finishTime = formatMs(elapsed);
+      state.placements.push({
+        id: meta.id,
+        name: meta.name,
+        time: meta.finishTime,
+        finishMs: elapsed,
+        placement: state.placements.length + 1
+      });
+      if (!state.firstFinishAt) state.firstFinishAt = now;
+      this.persistRoomState();
       ws.serializeAttachment(meta);
-      this.broadcast({
+      this.broadcastAll({
         type: "player_finished",
         id: meta.id,
         name: meta.name,
-        time: meta.finishTime
+        time: meta.finishTime,
+        finishMs: elapsed,
+        placement: state.placements.length,
+        ...this.roomPayload()
       });
+      if (this.allPlayersFinished()) {
+        this.enterResults();
+      }
+      await this.scheduleAlarmAt(now + (this.allPlayersFinished() ? RESULTS_RESET_MS : RESULTS_MS));
     }
   }
 
-
   async alarm() {
     const now = Date.now();
+    const state = this.ensureRoomState();
+    let nextAlarm = now + 10000;
+
+    if (state.phase === "countdown") {
+      if (now >= state.countdownEndAt) {
+        this.enterRace();
+      } else {
+        nextAlarm = Math.min(nextAlarm, state.countdownEndAt);
+      }
+    }
+
+    if (state.phase === "racing" && state.firstFinishAt) {
+      if (this.allPlayersFinished() || now - state.firstFinishAt >= RESULTS_MS) {
+        this.enterResults();
+      } else {
+        nextAlarm = Math.min(nextAlarm, state.firstFinishAt + RESULTS_MS);
+      }
+    }
+
+    if (state.phase === "results") {
+      if (now >= state.resultsResetAt) {
+        this.enterLobby();
+      } else {
+        nextAlarm = Math.min(nextAlarm, state.resultsResetAt);
+      }
+    }
+
     let hasActivePlayer = false;
     for (const ws of this.ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment() || {};
       if (!meta.joined || !meta.id) continue;
-      const lastSeen = meta.lastStateAt || meta.joinedAt || 0;
-      if (now - lastSeen <= 15000) {
+      const lastSeen = meta.lastSeenAt || meta.lastStateAt || meta.joinedAt || 0;
+      if (now - lastSeen <= PLAYER_TIMEOUT_MS) {
         hasActivePlayer = true;
         continue;
       }
@@ -206,8 +455,8 @@ export class RumbleRoom extends DurableObject {
         // Already closed.
       }
     }
-    if (hasActivePlayer) {
-      await this.ctx.storage.setAlarm(now + 10000);
+    if (hasActivePlayer || state.phase !== "lobby") {
+      await this.ctx.storage.setAlarm(nextAlarm);
     }
   }
 
@@ -215,6 +464,10 @@ export class RumbleRoom extends DurableObject {
     const meta = ws.deserializeAttachment() || {};
     if (meta.joined && meta.id) {
       this.broadcast({ type: "player_left", id: meta.id }, ws);
+    }
+    if (this.playerSockets().length === 0) {
+      this.roomState = null;
+      this.ctx.waitUntil(this.ctx.storage.delete("roomState"));
     }
     try {
       if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) {
@@ -235,7 +488,6 @@ export class RumbleRoom extends DurableObject {
   }
 }
 
-
 function extensionFor(pathname) {
   const index = pathname.lastIndexOf(".");
   return index >= 0 ? pathname.slice(index) : "";
@@ -255,10 +507,9 @@ function assetHeaders(pathname, gzip) {
   return headers;
 }
 
-
 async function getAssetObject(env, key) {
   const direct = await env.ASSETS.get(key);
-  if (direct !== null) return direct;
+  if (direct !== null) return { body: direct.body, etag: direct.httpEtag || null, direct: true };
   const manifest = await env.ASSETS.get(`${key}.chunks`);
   if (manifest === null) return null;
   const count = Number(await manifest.text());
@@ -279,7 +530,7 @@ async function getAssetObject(env, key) {
       index += 1;
     }
   });
-  return { body };
+  return { body, etag: null, direct: false };
 }
 
 async function serveAsset(request, env) {
@@ -287,17 +538,21 @@ async function serveAsset(request, env) {
   let pathname = url.pathname === "/" ? "/index.html" : url.pathname;
   if (pathname.includes("..")) return new Response("Bad path", { status: 400 });
 
-  const object = await getAssetObject(env, `web${pathname}`);
+  let object = await getAssetObject(env, `web${pathname}`);
   if (object === null && !pathname.includes(".")) {
     pathname = "/index.html";
-    object = await env.ASSETS.get("web/index.html");
+    object = await getAssetObject(env, "web/index.html");
   }
   if (object === null) return new Response("Not found", { status: 404 });
-  return new Response(object.body, { headers: assetHeaders(pathname, false) });
-}
-
-function gameUrl() {
-  return "https://vickhunter.github.io/castle-rumble/";
+  if (object.etag && request.headers.get("If-None-Match") === object.etag) {
+    return new Response(null, { status: 304, headers: assetHeaders(pathname, false) });
+  }
+  const headers = assetHeaders(pathname, false);
+  if (object.etag) {
+    headers.set("ETag", object.etag);
+    if (!pathname.endsWith(".html")) headers.set("Cache-Control", "no-cache");
+  }
+  return new Response(object.body, { headers });
 }
 
 export default {

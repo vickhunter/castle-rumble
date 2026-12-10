@@ -27,6 +27,6 @@ func _ready() -> void:
 	mesh_instance.material_override = material
 	add_child(mesh_instance)
 
-func _physics_process(delta: float) -> void:
-	clock += delta
+func set_course_time(course_time: float) -> void:
+	clock = course_time + abs(origin.z) * 0.11
 	position = origin + axis.normalized() * sin(clock * speed) * amplitude
