@@ -38,8 +38,17 @@ function cleanText(value, fallback, maxLength) {
   return text || fallback;
 }
 
+function fallbackRoomName(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "castle";
+  let hash = 0;
+  for (const char of raw) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  return `room-${hash.toString(36)}`;
+}
+
 function cleanRoom(value) {
-  return cleanText(value, "castle", 24).toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "") || "castle";
+  const cleaned = cleanText(value, "", 24).toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "");
+  return cleaned || fallbackRoomName(value);
 }
 
 function send(ws, payload) {
